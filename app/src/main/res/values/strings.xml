@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lịch Việt</string>
+    <string name="widget_name">Lịch Việt hôm nay</string>
+    <string name="widget_description">Ngày âm, ngày dương và Can Chi của hôm nay</string>
+
+    <string name="tab_today">Hôm nay</string>
+    <string name="tab_calendar">Lịch</string>
+    <string name="tab_weather">Thời tiết</string>
+    <string name="tab_events">Sự kiện</string>
+    <string name="tab_settings">Cài đặt</string>
+
+    <string name="channel_reminders">Nhắc sự kiện</string>
+    <string name="channel_reminders_desc">Thông báo cho sự kiện bạn đã tạo</string>
+    <string name="channel_lunar">Ngày âm lịch</string>
+    <string name="channel_lunar_desc">Nhắc mùng 1, ngày rằm và giao thừa</string>
+</resources>
