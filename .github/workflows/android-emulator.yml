@@ -21,9 +21,9 @@ jobs:
       matrix:
         include:
           - api-level: 33
-            target: google_apis
           - api-level: 35
-            target: google_apis
+    env:
+      API_LEVEL: ${{ matrix.api-level }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -35,16 +35,6 @@ jobs:
           java-version: '17'
           cache: gradle
 
-      - name: Setup Android SDK
-        run: |
-          set -e
-          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          echo "Android SDK: $SDK"
-          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
-          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
-            "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
-          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
-
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
@@ -53,23 +43,44 @@ jobs:
           sudo udevadm trigger --name-match=kvm
           ls -l /dev/kvm || true
 
-      - name: Run instrumented tests on emulator
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: ${{ matrix.api-level }}
-          target: ${{ matrix.target }}
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: |
-            set -o pipefail
-            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 \
-              | tee gradle-emulator-${{ matrix.api-level }}.log
-            status=${PIPESTATUS[0]}
-            adb devices > adb-devices-${{ matrix.api-level }}.txt 2>&1 || true
-            adb logcat -d > logcat-api${{ matrix.api-level }}.txt || true
-            exit $status
+      # The emulator is started here, not by a third-party action, so that the
+      # whole output goes into a log file and into the published report.
+      - name: Start emulator and run instrumented tests
+        shell: bash
+        run: |
+          set -o pipefail
+          exec > >(tee emulator-log-api$API_LEVEL.txt) 2>&1
+          set -x
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          export ANDROID_HOME="$SDK" ANDROID_SDK_ROOT="$SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platform-tools" "emulator" "platforms;android-$API_LEVEL" \
+            "build-tools;35.0.0" "system-images;android-$API_LEVEL;google_apis;x86_64"
+          export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
+          echo no | "$SDK/cmdline-tools/latest/bin/avdmanager" create avd \
+            -n "lichviet-api$API_LEVEL" -d pixel_2 --force \
+            -k "system-images;android-$API_LEVEL;google_apis;x86_64"
+          adb start-server
+          "$SDK/emulator/emulator" -avd "lichviet-api$API_LEVEL" \
+            -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader \
+            -camera-back none -camera-front none > emulator-stdout-api$API_LEVEL.txt 2>&1 &
+          adb wait-for-device
+          for i in $(seq 1 120); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = "1" ]; then
+              echo "Emulator booted after ${i}0s"
+              break
+            fi
+            sleep 10
+          done
+          adb devices
+          adb shell settings put global window_animation_scale 0 || true
+          adb shell settings put global transition_animation_scale 0 || true
+          adb shell settings put global animator_duration_scale 0 || true
+          ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
+          status=$?
+          adb logcat -d > logcat-api$API_LEVEL.txt || true
+          exit $status
 
       - name: Upload instrumentation reports
         if: always()
@@ -79,9 +90,10 @@ jobs:
           path: |
             **/build/reports/androidTests/
             **/build/outputs/androidTest-results/
+            emulator-log-api*.txt
+            emulator-stdout-api*.txt
             logcat-api*.txt
-            gradle-emulator-*.log
-            *.md
+            emulator-report-api*.md
           if-no-files-found: ignore
           retention-days: 14
 
@@ -89,39 +101,43 @@ jobs:
       # without downloading artifacts.
       - name: Publish emulator report
         if: always()
+        shell: bash
         run: |
           set +e
-          report="emulator-report-api${{ matrix.api-level }}.md"
+          report="emulator-report-api$API_LEVEL.md"
           {
-            echo "# Emulator report API ${{ matrix.api-level }} (run ${{ github.run_id }})"
+            echo "# Emulator report API $API_LEVEL (run ${{ github.run_id }})"
             echo
-            echo "## Gradle tail"
+            echo "## Emulator log tail"
             echo '```'
-            tail -n 300 gradle-emulator-${{ matrix.api-level }}.log 2>/dev/null
+            tail -n 400 "emulator-log-api$API_LEVEL.txt" 2>/dev/null
             echo '```'
-            echo "## adb devices"
+            echo "## Emulator stdout tail"
             echo '```'
-            cat adb-devices-${{ matrix.api-level }}.txt 2>/dev/null
+            tail -n 120 "emulator-stdout-api$API_LEVEL.txt" 2>/dev/null
             echo '```'
             echo "## Test result XML"
             while IFS= read -r xml; do
               echo "### $xml"
               echo '```'
-              head -c 6000 "$xml"
+              head -c 8000 "$xml"
               echo '```'
             done < <(find . -path '*androidTest-results*' -name '*.xml' 2>/dev/null | head -20)
             echo "## Logcat (crash and test lines)"
-            grep -E 'FATAL|AndroidRuntime|ComposeNotIdle|AssertionError|TestRunner' \
-              logcat-api${{ matrix.api-level }}.txt 2>/dev/null | tail -n 200
+            echo '```'
+            grep -E 'FATAL|AndroidRuntime|AssertionError|TestRunner|Compose' \
+              "logcat-api$API_LEVEL.txt" 2>/dev/null | tail -n 250
+            echo '```'
           } > "$report"
 
-          cd "$(mktemp -d)"
+          tmp="$(mktemp -d)"
+          cd "$tmp"
           git init -q .
           cp "$OLDPWD/$report" .
           git add "$report"
           git -c user.name='github-actions[bot]' \
               -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -q -m "Emulator report API ${{ matrix.api-level }} run ${{ github.run_id }}"
+              commit -q -m "Emulator report API $API_LEVEL run ${{ github.run_id }}"
           git push -f \
             "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
-            "HEAD:refs/heads/ci/emulator-report-api${{ matrix.api-level }}"
+            "HEAD:refs/heads/ci/emulator-report-api$API_LEVEL"
