@@ -49,6 +49,13 @@ object NotificationHelper {
         }
 
     fun show(context: Context, id: Int, title: String, text: String, channel: String = CHANNEL_REMINDERS) {
+        // Inline check so Android Lint sees the permission guard (see MissingPermission).
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
         if (!canPostNotifications(context)) return
         createChannels(context)
         val contentIntent = PendingIntent.getActivity(

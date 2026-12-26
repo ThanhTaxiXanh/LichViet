@@ -73,6 +73,7 @@ Môi trường kiểm chứng: JDK 17 (Temurin), Android SDK 35, Gradle 8.9, má
 | Unit test ứng dụng | `./gradlew :app:testDebugUnitTest` | **16/16 PASS** |
 | Build APK debug | `./gradlew :app:assembleDebug` | **BUILD SUCCESSFUL**, `app-debug.apk` 21,2 MB |
 | Build APK release (R8 + lintVital) | `./gradlew :app:assembleRelease` | **BUILD SUCCESSFUL**, `app-release-unsigned.apk` 2,7 MB |
+| Lint đầy đủ | `./gradlew :app:lintDebug` | **BUILD SUCCESSFUL**, 0 lỗi, 78 cảnh báo |
 
 Ba lỗi thật đã tìm ra và sửa trong quá trình này:
 
@@ -89,7 +90,6 @@ APK debug đã tạo sẵn trong repository tại `artifacts/LichViet-1.0.0-debu
 - Chưa chạy emulator test (workflow đã tạo, chưa chạy trên GitHub).
 - Chưa cài APK trên thiết bị thật; chưa xác nhận thông báo, báo thức chính xác,
   khôi phục sau reboot, widget trên MIUI/HyperOS.
-- Chưa chạy `:app:lintDebug` đầy đủ (chỉ `lintVital` của bản release chạy và đạt).
 - Giao diện chưa được xem bằng mắt trên thiết bị/máy ảo.
 
 ## Lỗi và giới hạn đã biết
