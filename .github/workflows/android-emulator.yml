@@ -10,7 +10,7 @@ on:
     - cron: '0 2 * * 1'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   emulator-test:
@@ -63,8 +63,13 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: |
-            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace
+            set -o pipefail
+            ./gradlew connectedDebugAndroidTest --no-daemon --stacktrace 2>&1 \
+              | tee gradle-emulator-${{ matrix.api-level }}.log
+            status=${PIPESTATUS[0]}
+            adb devices > adb-devices-${{ matrix.api-level }}.txt 2>&1 || true
             adb logcat -d > logcat-api${{ matrix.api-level }}.txt || true
+            exit $status
 
       - name: Upload instrumentation reports
         if: always()
@@ -75,5 +80,48 @@ jobs:
             **/build/reports/androidTests/
             **/build/outputs/androidTest-results/
             logcat-api*.txt
+            gradle-emulator-*.log
+            *.md
           if-no-files-found: ignore
           retention-days: 14
+
+      # Publishes the failure details to a branch, so the result can be read
+      # without downloading artifacts.
+      - name: Publish emulator report
+        if: always()
+        run: |
+          set +e
+          report="emulator-report-api${{ matrix.api-level }}.md"
+          {
+            echo "# Emulator report API ${{ matrix.api-level }} (run ${{ github.run_id }})"
+            echo
+            echo "## Gradle tail"
+            echo '```'
+            tail -n 300 gradle-emulator-${{ matrix.api-level }}.log 2>/dev/null
+            echo '```'
+            echo "## adb devices"
+            echo '```'
+            cat adb-devices-${{ matrix.api-level }}.txt 2>/dev/null
+            echo '```'
+            echo "## Test result XML"
+            while IFS= read -r xml; do
+              echo "### $xml"
+              echo '```'
+              head -c 6000 "$xml"
+              echo '```'
+            done < <(find . -path '*androidTest-results*' -name '*.xml' 2>/dev/null | head -20)
+            echo "## Logcat (crash and test lines)"
+            grep -E 'FATAL|AndroidRuntime|ComposeNotIdle|AssertionError|TestRunner' \
+              logcat-api${{ matrix.api-level }}.txt 2>/dev/null | tail -n 200
+          } > "$report"
+
+          cd "$(mktemp -d)"
+          git init -q .
+          cp "$OLDPWD/$report" .
+          git add "$report"
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -q -m "Emulator report API ${{ matrix.api-level }} run ${{ github.run_id }}"
+          git push -f \
+            "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git" \
+            "HEAD:refs/heads/ci/emulator-report-api${{ matrix.api-level }}"
