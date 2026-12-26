@@ -2,6 +2,10 @@ name: LichViet Emulator Tests
 
 on:
   workflow_dispatch:
+  # Push a change to this marker file to start the emulator tests on demand.
+  push:
+    paths:
+      - '.github/emulator-trigger'
   schedule:
     - cron: '0 2 * * 1'
 
@@ -30,6 +34,16 @@ jobs:
           distribution: temurin
           java-version: '17'
           cache: gradle
+
+      - name: Setup Android SDK
+        run: |
+          set -e
+          SDK="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          echo "Android SDK: $SDK"
+          yes | "$SDK/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          "$SDK/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platform-tools" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
 
       - name: Enable KVM
         run: |
